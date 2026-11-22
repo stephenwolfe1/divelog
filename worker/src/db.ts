@@ -1,5 +1,6 @@
 // D1 queries shared by the routes (ported from app.py and build_db.py).
 import { GENERIC_NAMES, parseTags } from "./fmt";
+import type { Media } from "./media";
 
 export const COUNTED = "COALESCE(e.hidden, 0) = 0";
 export const TRIP_WINDOW_DAYS = 4;
@@ -18,7 +19,8 @@ SELECT d.*, e.site, e.location, e.country, e.buddy, e.operator, e.suit, e.weight
        COALESCE(e.lat, d.lat) AS eff_lat, COALESCE(e.lon, d.lon) AS eff_lon,
        COALESCE(NULLIF(e.site, ''), NULLIF(e.location, ''), d.garmin_location) AS place,
        COALESCE(NULLIF(e.location, ''), d.garmin_location) AS area,
-       g.area AS geo_area, g.region AS geo_region, g.country AS geo_country
+       g.area AS geo_area, g.region AS geo_region, g.country AS geo_country,
+       (SELECT COUNT(*) FROM media m WHERE m.dive_id = d.id AND m.status = 'ready') AS media_count
 FROM dives d LEFT JOIN enrichment e ON e.dive_id = d.id
 LEFT JOIN geo g ON g.dive_id = d.id AND g.error IS NULL
 `;
@@ -72,6 +74,7 @@ export interface Dive {
   geo_area: string | null;
   geo_region: string | null;
   geo_country: string | null;
+  media_count: number;
   [k: string]: unknown;
 }
 
@@ -172,6 +175,7 @@ export async function diveContext(db: D1Database, dive: Dive) {
       `FROM enrichment e, json_each(json_object(${SUGGEST_FIELDS.map((c) => `'${c}', e.${c}`).join(", ")})) j ` +
       "WHERE j.value IS NOT NULL AND j.value != '' GROUP BY j.key, j.value) WHERE rank <= 50 ORDER BY col, rank",
     ),
+    db.prepare("SELECT * FROM media WHERE dive_id = ? AND status = 'ready' ORDER BY sort, created_at").bind(dive.id),
   ]);
   const rows = <T>(i: number) => res[i].results as T[];
   const suggestions: Record<string, string[]> = Object.fromEntries(SUGGEST_FIELDS.map((c) => [c, [] as string[]]));
@@ -186,6 +190,7 @@ export async function diveContext(db: D1Database, dive: Dive) {
     hint: pickHint(rows<Geo>(4)[0], rows<NearGeo>(5)[0]),
     knownTags: countTags(rows<{ tags: string | null }>(6).map((r) => r.tags)).map(([t]) => t),
     suggestions,
+    mediaItems: rows<Media>(8),
   };
 }
 

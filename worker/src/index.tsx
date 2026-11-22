@@ -9,12 +9,14 @@ import {
 } from "./db";
 import { Fmt, meaningfulName, mostCommon, parseTags } from "./fmt";
 import { Locator } from "./locate";
+import { media } from "./media";
 import { DivePage, type ViewHint } from "./views/dive";
 import { ListPage } from "./views/list";
 import { StatsPage, type YearStats } from "./views/stats";
 
 export interface Env {
   DB: D1Database;
+  MEDIA: R2Bucket;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
 }
@@ -31,6 +33,8 @@ app.use("*", async (c, next) => {
   }
   await next();
 });
+
+app.route("/", media);
 
 const fmt = (c: C) => new Fmt(getCookie(c, "units"));
 const notFound = (c: C) => c.text("Dive not found", 404);
@@ -132,7 +136,7 @@ app.get("/dive/:id", async (c) => {
   const dive = await first<Dive>(db, `${DIVE_SELECT} WHERE d.id = ?`, id);
   if (!dive) return notFound(c);
   const ctx = await diveContext(db, dive);
-  const { samples, prev, next, hint, knownTags, suggestions, prevEnrich } = ctx;
+  const { samples, prev, next, hint, knownTags, suggestions, prevEnrich, mediaItems } = ctx;
 
   const f = fmt(c);
   // Samples arrive already downsampled to ~600 points, as [t_s, depth_m, temp_c, hr] arrays.
@@ -159,7 +163,7 @@ app.get("/dive/:id", async (c) => {
     path={new URL(c.req.url).pathname} f={f} dive={dive} profile={profile} hint={viewHint}
     nameHint={meaningfulName(dive.name)} located={c.req.query("located") ?? ""} locatedCount={c.req.query("n") ?? null}
     knownTags={knownTags} map={mapSetup(dive, hint)} prev={prev} next={next}
-    prevEnrich={prevEnrich} suggestions={suggestions} saved={c.req.query("saved") === "1"}
+    prevEnrich={prevEnrich} suggestions={suggestions} saved={c.req.query("saved") === "1"} media={mediaItems}
   />);
 });
 

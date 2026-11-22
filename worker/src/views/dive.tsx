@@ -1,5 +1,6 @@
 import type { Dive, Hint } from "../db";
 import { type Fmt, parseTags, placeLines } from "../fmt";
+import type { Media } from "../media";
 import { JsonData, Layout } from "./layout";
 
 interface Thing { name: string; distance_m: number }
@@ -25,6 +26,51 @@ export interface DiveProps {
   prevEnrich: Record<string, unknown> | null;
   suggestions: Record<string, string[]>;
   saved: boolean;
+  media: Media[];
+}
+
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+
+function Gallery({ diveId, items }: { diveId: number; items: Media[] }) {
+  return (
+    <section class="card" id="media">
+      <div class="card-head">
+        <h2>Photos &amp; videos</h2>
+        <label class="ghost-button">
+          Add photos or videos
+          <input type="file" id="mediaInput" accept="image/*,video/*" multiple hidden data-dive={String(diveId)} />
+        </label>
+      </div>
+      <div id="dropZone" class="drop-zone">Drop photos or videos here</div>
+      <div id="uploads"></div>
+      {items.length > 0 && (
+        <div class="gallery">
+          {items.map((m, i) => (
+            <figure class="media-tile" data-id={m.id} data-kind={m.kind}>
+              <a href={`/media/${m.id}/file`} class="media-open" data-kind={m.kind} data-index={String(i)}>
+                {m.thumb_key
+                  ? <img src={`/media/${m.id}/thumb`} alt={m.caption ?? m.filename ?? ""} loading="lazy" />
+                  : <span class="media-placeholder">{m.kind === "video" ? "Video" : "Photo"}</span>}
+                {m.kind === "video" && <span class="media-badge">▶ {m.duration_s ? clock(m.duration_s) : ""}</span>}
+              </a>
+              <input class="media-caption" value={m.caption ?? ""} placeholder="Caption" data-id={m.id} />
+              <div class="media-actions">
+                <form method="post" action={`/media/${m.id}/move`}><input type="hidden" name="dir" value="up" /><button class="ghost" title="Move earlier" disabled={i === 0}>←</button></form>
+                <form method="post" action={`/media/${m.id}/move`}><input type="hidden" name="dir" value="down" /><button class="ghost" title="Move later" disabled={i === items.length - 1}>→</button></form>
+                <form method="post" action={`/media/${m.id}/delete`} class="media-delete"><button class="ghost danger" title="Delete">Delete</button></form>
+              </div>
+            </figure>
+          ))}
+        </div>
+      )}
+      <div id="lightbox" class="lightbox" hidden>
+        <button type="button" class="lb-close" aria-label="Close">×</button>
+        <button type="button" class="lb-prev" aria-label="Previous">‹</button>
+        <div class="lb-body"></div>
+        <button type="button" class="lb-next" aria-label="Next">›</button>
+      </div>
+    </section>
+  );
 }
 
 const dash = (v: unknown) => (v == null ? "–" : String(v));
@@ -114,6 +160,8 @@ export function DivePage(p: DiveProps) {
       ) : dive.source === "manual" ? (
         <p class="meta">Manual entry, so there's no depth profile.</p>
       ) : null}
+
+      <Gallery diveId={dive.id} items={p.media} />
 
       <section class="card">
         <div class="card-head">
@@ -250,6 +298,7 @@ export function DivePage(p: DiveProps) {
         )}
       </form>
       <script src="/js/dive.js"></script>
+      <script src="/js/media.js"></script>
     </Layout>
   );
 }

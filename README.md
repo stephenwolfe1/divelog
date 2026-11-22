@@ -135,6 +135,10 @@ GitHub Actions:
 - `ci.yml`: Python tests, plus the Worker's type check, tests and a dry-run build, on every push and pull request.
 - `deploy.yml`: on `develop`, runs the tests, applies D1 migrations, deploys, and checks that the site still redirects to the Access login. It needs the repo secrets `CF_DEPLOY_TOKEN` (`deploy_token` in Vault) and `CLOUDFLARE_ACCOUNT_ID`.
 
+### Photos and videos
+
+Each dive page on the Cloudflare site has a **Photos & videos** card: pick files or drop them in, add captions, reorder, and click one to view it full size (videos stream and can seek). Files go to the private R2 bucket `divelog-media` through the Worker in 20 MB parts, so large videos work, and they are only ever served through the Worker, behind Access. The browser makes a small JPEG preview of each photo or video frame; for files it can't read (HEIC photos outside Safari) the file is still saved, just without a preview. The dive list shows a 📷 count. This is only on the Cloudflare site, not in the local Python app.
+
 ### Daily sync
 
 `sync.yml` runs every morning (and on demand from the Actions tab):

@@ -1,0 +1,70 @@
+name: Sync dives
+
+# Daily: pull new dives from Garmin, rebuild the database, and push changes to D1.
+# Raw Garmin files live in the private R2 bucket divelog-raw, so each run downloads only new dives.
+# Sundays (or on request) it also saves a full D1 export to divelog-raw/backups/.
+
+on:
+  schedule:
+    - cron: "0 11 * * *"  # 06:00 US Eastern (07:00 during daylight time)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report what would change in D1 without writing
+        type: boolean
+        default: false
+      backup:
+        description: Also export D1 to R2
+        type: boolean
+        default: false
+
+concurrency: sync
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CF_SYNC_TOKEN }}
+      D1_DATABASE_ID: cfe1bf34-71f4-411c-8ba9-38fb9312ac62
+      GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_PERSONAL_API_KEY }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      # R2 doesn't accept the newer default AWS CLI checksums on every call.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      BUCKET: s3://divelog-raw
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Restore saved Garmin files from R2
+        run: |
+          echo "R2=https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
+          echo "WEEKDAY=$(date -u +%u)" >> "$GITHUB_ENV"  # 7 = Sunday
+          aws s3 sync "$BUCKET/dives" data/dives --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" --only-show-errors
+          echo "Restored $(ls data/dives 2>/dev/null | wc -l) dives"
+
+      - name: Download new dives from Garmin
+        run: uv run garmin_export.py sync
+
+      - name: Save new Garmin files to R2
+        run: aws s3 sync data/dives "$BUCKET/dives" --endpoint-url "$R2" --only-show-errors
+
+      - name: Build the database
+        run: uv run build_db.py
+
+      - name: Push changes to D1
+        run: uv run push_d1.py ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Back up D1 to R2
+        id: backup
+        if: inputs.backup || (github.event_name == 'schedule' && env.WEEKDAY == '7')
+        run: |
+          file="backups/divelog-$(date -u +%F).sql"
+          npx -y wrangler@4 d1 export divelog --remote --output "$RUNNER_TEMP/backup.sql"
+          gzip -9 "$RUNNER_TEMP/backup.sql"
+          aws s3 cp "$RUNNER_TEMP/backup.sql.gz" "$BUCKET/$file.gz" --endpoint-url "$R2" --only-show-errors
+          echo "Backed up D1 to \`divelog-raw/$file.gz\` ($(du -h "$RUNNER_TEMP/backup.sql.gz" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"

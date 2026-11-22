@@ -4,8 +4,8 @@ import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { verifyAccessJwt } from "./access";
 import {
-  all, allTags, COUNTED, DIVE_SELECT, type Dive, ENRICH_FIELDS, first, locationHint, NEEDS_SITE, now,
-  RENUMBER_SQL, saveGeo, SUGGEST_FIELDS, type LookupResult,
+  all, COUNTED, countTags, DIVE_SELECT, type Dive, diveContext, ENRICH_FIELDS, first, LIST_META_SQL, type ListMeta,
+  locationHint, NEEDS_SITE, now, RENUMBER_SQL, saveGeo, type LookupResult,
 } from "./db";
 import { Fmt, meaningfulName, mostCommon, parseTags } from "./fmt";
 import { Locator } from "./locate";
@@ -79,15 +79,15 @@ app.get("/", async (c) => {
   if (needs === "site") where.push(NEEDS_SITE);
   const sql = `${DIVE_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${ORDER[sort] ?? ORDER.newest}`;
 
-  const [divesAll, tagCounts, years, missing, total, hidden, geo] = await Promise.all([
-    all<Dive>(db, sql, ...params),
-    allTags(db),
-    all<{ y: string }>(db, "SELECT DISTINCT substr(start_local, 1, 4) AS y FROM dives ORDER BY 1 DESC"),
-    first<{ n: number }>(db, `SELECT COUNT(*) AS n FROM dives d LEFT JOIN enrichment e ON e.dive_id = d.id WHERE ${COUNTED} AND ${NEEDS_SITE}`),
-    first<{ n: number }>(db, `SELECT COUNT(*) AS n FROM dives d LEFT JOIN enrichment e ON e.dive_id = d.id WHERE ${COUNTED}`),
-    first<{ n: number }>(db, "SELECT COUNT(*) AS n FROM enrichment WHERE hidden = 1"),
-    first<{ n: number }>(db, "SELECT COUNT(*) AS n FROM geo WHERE error IS NULL"),
+  // Two statements in one D1 round trip: each separate D1 call costs CPU on the free plan's 10 ms budget.
+  const [divesRes, metaRes] = await db.batch([
+    db.prepare(sql).bind(...params),
+    db.prepare(LIST_META_SQL),
   ]);
+  const divesAll = divesRes.results as Dive[];
+  const meta = metaRes.results[0] as ListMeta;
+  const tagCounts = countTags(JSON.parse(meta.tags) as (string | null)[]);
+  const years = meta.years ? meta.years.split(",") : [];
   // A dive must have every selected tag.
   const dives = activeTags.length
     ? divesAll.filter((d) => { const t = parseTags(d.tags); return activeTags.every((a) => t.includes(a)); })
@@ -107,8 +107,8 @@ app.get("/", async (c) => {
   };
 
   return c.html(<ListPage
-    path={url.pathname} f={fmt(c)} dives={dives} years={years.map((r) => r.y)}
-    total={total?.n ?? 0} missingSite={missing?.n ?? 0} hidden={hidden?.n ?? 0} geoReady={(geo?.n ?? 0) > 0}
+    path={url.pathname} f={fmt(c)} dives={dives} years={years}
+    total={meta.total} missingSite={meta.missing} hidden={meta.hidden} geoReady={meta.geo > 0}
     filled={filled} q={q} year={year} source={source} sort={sort} needs={needs}
     tagCounts={tagCounts} activeTags={activeTags} tagUrl={tagUrl}
   />);
@@ -131,31 +131,16 @@ app.get("/dive/:id", async (c) => {
   if (id == null) return notFound(c);
   const dive = await first<Dive>(db, `${DIVE_SELECT} WHERE d.id = ?`, id);
   if (!dive) return notFound(c);
-  const seq = dive.seq;
-  const [samples, prev, next, hint, knownTags, ...sugg] = await Promise.all([
-    all<{ t_s: number; depth_m: number | null; temp_c: number | null; hr: number | null }>(db,
-      "SELECT t_s, depth_m, temp_c, hr FROM samples WHERE dive_id = ? ORDER BY t_s", id),
-    seq ? first<{ id: number }>(db, "SELECT id FROM dives WHERE seq = ?", seq - 1) : null,
-    seq ? first<{ id: number }>(db, "SELECT id FROM dives WHERE seq = ?", seq + 1) : null,
-    locationHint(db, dive),
-    allTags(db, "1=1"),
-    ...SUGGEST_FIELDS.map((col) => all<Record<string, string>>(db,
-      `SELECT ${col} AS v FROM enrichment WHERE ${col} IS NOT NULL AND ${col} != '' ` +
-      `GROUP BY ${col} ORDER BY COUNT(*) DESC LIMIT 50`)),
-  ]);
-  // Values from the previous dive, offered as one-click fill for the edit form.
-  const prevEnrich = prev ? await first<Record<string, unknown>>(db, "SELECT * FROM enrichment WHERE dive_id = ?", prev.id) : null;
-  const suggestions = Object.fromEntries(SUGGEST_FIELDS.map((col, i) => [col, sugg[i].map((r) => r.v)]));
+  const ctx = await diveContext(db, dive);
+  const { samples, prev, next, hint, knownTags, suggestions, prevEnrich } = ctx;
 
   const f = fmt(c);
-  // Downsample to at most ~600 points so the chart stays light.
-  const step = Math.max(1, Math.floor(samples.length / 600));
-  const s = samples.filter((_, i) => i % step === 0);
+  // Samples arrive already downsampled to ~600 points, as [t_s, depth_m, temp_c, hr] arrays.
   const profile = samples.length ? {
-    t: s.map((r) => Math.round((r.t_s / 60) * 100) / 100),
-    depth: s.map((r) => f.depthVal(r.depth_m)),
-    temp: s.map((r) => f.tempVal(r.temp_c)),
-    hr: s.map((r) => r.hr),
+    t: samples.map((r) => Math.round((r[0] / 60) * 100) / 100),
+    depth: samples.map((r) => f.depthVal(r[1])),
+    temp: samples.map((r) => f.tempVal(r[2])),
+    hr: samples.map((r) => r[3]),
     depth_unit: f.depthUnit,
     temp_unit: f.tempUnit,
   } : null;
@@ -173,7 +158,7 @@ app.get("/dive/:id", async (c) => {
   return c.html(<DivePage
     path={new URL(c.req.url).pathname} f={f} dive={dive} profile={profile} hint={viewHint}
     nameHint={meaningfulName(dive.name)} located={c.req.query("located") ?? ""} locatedCount={c.req.query("n") ?? null}
-    knownTags={knownTags.map(([t]) => t)} map={mapSetup(dive, hint)} prev={prev} next={next}
+    knownTags={knownTags} map={mapSetup(dive, hint)} prev={prev} next={next}
     prevEnrich={prevEnrich} suggestions={suggestions} saved={c.req.query("saved") === "1"}
   />);
 });

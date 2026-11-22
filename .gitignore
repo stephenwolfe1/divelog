@@ -7,3 +7,6 @@ __pycache__/
 
 # raw exports from other dive apps (contain GPS)
 exports/
+
+# test output
+.pytest_cache/

@@ -49,6 +49,7 @@ describe("dive page", () => {
     expect(html).toContain('id="profile-data"');
     expect(html).toContain("Buddy Dive");
     expect(html).toContain("Dive 2 ›");
+    expect(html).toContain('<option value="turtle">');
   });
 
   it("borrows a location hint from the same trip", async () => {

@@ -132,7 +132,21 @@ Schema changes go in `worker/migrations/` as new numbered files; the deploy work
 
 GitHub Actions:
 
-- `ci.yml`: type check, tests and a dry-run build on every push and pull request.
+- `ci.yml`: Python tests, plus the Worker's type check, tests and a dry-run build, on every push and pull request.
 - `deploy.yml`: on `develop`, runs the tests, applies D1 migrations, deploys, and checks that the site still redirects to the Access login. It needs the repo secrets `CF_DEPLOY_TOKEN` (`deploy_token` in Vault) and `CLOUDFLARE_ACCOUNT_ID`.
+
+### Daily sync
+
+`sync.yml` runs every morning (and on demand from the Actions tab):
+
+1. Restores the saved Garmin files from the private R2 bucket `divelog-raw`, so the export only downloads new dives.
+2. `garmin_export.py sync`, then uploads any new dive folders back to R2.
+3. `build_db.py` into a fresh database on the runner.
+4. `push_d1.py`: upserts dives, sends profiles only for dives whose sample count changed, looks up places for new coordinates (a pin picked on the site wins over the watch's GPS), and renumbers dives in D1. It never writes `enrichment`, so your edits on the site are safe. `--dry-run` reports without writing.
+5. Sundays, or when asked: exports D1 to `divelog-raw/backups/`.
+
+Each run writes a summary of new dives, profiles sent and lookups done. It needs these repo secrets: `GARMIN_PERSONAL_API_KEY`, `CF_SYNC_TOKEN` (`sync_token` in Vault), `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (`r2_raw_access_key` and `r2_raw_secret_key`), and `CLOUDFLARE_ACCOUNT_ID`. Run it locally the same way with those variables set (and `D1_DATABASE_ID`): `uv run push_d1.py --dry-run`.
+
+Python tests: `uv run pytest` (they run `push_d1.py` against an in-memory copy of the D1 schema).
 
 Free-plan check (2026-11-22): the Worker used 0 to 4 ms of CPU per page, inside the free plan's 10 ms. A Python Worker running the FastAPI app used 13 to 181 ms, which is why the site was ported.

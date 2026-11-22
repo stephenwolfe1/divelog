@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Stats · Dive Log{% endblock %}
+{% block content %}
+{% if empty %}
+<p class="empty">No dives yet.</p>
+{% else %}
+<h1>Stats</h1>
+<section class="tiles">
+  <div class="tile"><div class="k">Dives</div><div class="v">{{ n }}</div><div class="sub">{{ watch }} watch · {{ n - watch }} manual</div></div>
+  <div class="tile"><div class="k">Time underwater</div><div class="v">{{ (total_min / 60)|round(1) }} h</div></div>
+  <div class="tile"><div class="k">Deepest</div><div class="v"><a href="/dive/{{ deepest.id }}">{{ f.depth(deepest.max_depth_m) }}</a></div><div class="sub">{{ deepest.place or f.date(deepest.start_local) }}</div></div>
+  <div class="tile"><div class="k">Longest</div><div class="v"><a href="/dive/{{ longest.id }}">{{ f.minutes(longest.duration_min) }}</a></div><div class="sub">{{ longest.place or f.date(longest.start_local) }}</div></div>
+  <div class="tile"><div class="k">Avg max depth</div><div class="v">{{ f.depth(avg_max) }}</div></div>
+  {% if coldest %}<div class="tile"><div class="k">Coldest</div><div class="v"><a href="/dive/{{ coldest.id }}">{{ f.temp(coldest.min_temp_c) }}</a></div><div class="sub">{{ coldest.place or f.date(coldest.start_local) }}</div></div>{% endif %}
+</section>
+
+<div class="grid2">
+  <section class="card"><h2>Dives per year</h2><div class="chart-box short"><canvas id="perYear"></canvas></div></section>
+  <section class="card"><h2>Max depth</h2><div class="chart-box short"><canvas id="depth"></canvas></div></section>
+</div>
+
+<div class="grid2">
+  <section class="card">
+    <h2>Places</h2>
+    <table class="mini">{% for p, c in places %}<tr><td><a href="/?q={{ p|urlencode }}">{{ p }}</a></td><td class="num">{{ c }}</td></tr>{% endfor %}</table>
+  </section>
+  <section class="card">
+    <h2>Gas</h2>
+    <table class="mini">{% for g, c in gases %}<tr><td>{{ g }}</td><td class="num">{{ c }}</td></tr>{% endfor %}</table>
+    {% if buddies %}
+    <h2>Buddies</h2>
+    <table class="mini">{% for b, c in buddies %}<tr><td><a href="/?q={{ b|urlencode }}">{{ b }}</a></td><td class="num">{{ c }}</td></tr>{% endfor %}</table>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>By year</h2>
+  <div class="table-wrap">
+  <table class="mini">
+    <tr><th>Year</th><th class="num">Dives</th><th class="num">Hours</th><th class="num">Deepest</th></tr>
+    {% for y, v in by_year %}
+    <tr><td><a href="/?year={{ y }}">{{ y }}</a></td><td class="num">{{ v.dives }}</td><td class="num">{{ (v.minutes / 60)|round(1) }}</td><td class="num">{{ f.depth(v.max) }}</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+
+<script>
+const C = {{ charts_json|safe }};
+const css = getComputedStyle(document.documentElement);
+const color = (n) => css.getPropertyValue(n).trim();
+const axes = { x: { ticks: { color: color('--muted') }, grid: { display: false } },
+               y: { beginAtZero: true, ticks: { color: color('--muted'), precision: 0 }, grid: { color: color('--grid') } } };
+new Chart(document.getElementById('perYear'), {
+  type: 'bar',
+  data: { labels: C.years, datasets: [{ data: C.dives_per_year, backgroundColor: color('--accent'), borderRadius: 3 }] },
+  options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+    tooltip: { callbacks: { afterLabel: (i) => C.hours_per_year[i.dataIndex] + ' h underwater' } } }, scales: axes },
+});
+new Chart(document.getElementById('depth'), {
+  type: 'bar',
+  data: { labels: C.depth_labels, datasets: [{ data: C.depth_counts, backgroundColor: color('--accent'), borderRadius: 3 }] },
+  options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+    tooltip: { callbacks: { title: (i) => i[0].label + ' ' + C.depth_unit, label: (i) => i.raw + ' dives' } } },
+    scales: { ...axes, x: { ...axes.x, title: { display: true, text: C.depth_unit, color: color('--muted') } } } },
+});
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,9 @@
+# Garmin data, token cache, and secrets stay local
+data/
+.env
+*.key
+__pycache__/
+.venv/
+
+# raw exports from other dive apps (contain GPS)
+exports/

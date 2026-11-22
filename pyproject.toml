@@ -1,0 +1,16 @@
+[project]
+name = "divelog"
+version = "0.1.0"
+description = "Personal scuba dive log built from Garmin Connect data"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+    "fitdecode>=0.10",
+    "requests>=2.31,<3",
+]
+
+[tool.uv]
+package = false

@@ -21,6 +21,7 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CF_DEPLOY_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SITE: https://divelog.swolfe.io
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,15 +30,80 @@ jobs:
           cache: npm
           cache-dependency-path: worker/package-lock.json
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - name: Apply D1 migrations
-        run: npx wrangler d1 migrations apply divelog --remote
-      - name: Deploy
-        run: npx wrangler deploy
-      - name: Check the site is behind Access
+
+      - id: typecheck
+        run: npm run typecheck
+
+      - id: tests
+        run: npx vitest run --reporter=default --reporter=json --outputFile=test-results.json
+
+      - id: migrate
+        name: Apply D1 migrations
         run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' https://divelog.swolfe.io/)
-          location=$(curl -s -o /dev/null -w '%{redirect_url}' https://divelog.swolfe.io/)
-          echo "status $code"
+          npx wrangler d1 migrations apply divelog --remote 2>&1 | tee migrate.log
+          applied=$(grep -oE '[0-9]{4}_[A-Za-z0-9_-]+\.sql' migrate.log | sort -u | paste -sd ' ' -)
+          echo "applied=${applied:-none}" >> "$GITHUB_OUTPUT"
+
+      - id: deploy
+        name: Deploy
+        run: |
+          npx wrangler deploy 2>&1 | tee deploy.log
+          strip() { sed 's/\x1b\[[0-9;]*m//g'; }
+          echo "version=$(strip < deploy.log | grep -oE 'Current Version ID: [0-9a-f-]+' | awk '{print $4}')" >> "$GITHUB_OUTPUT"
+          echo "upload=$(strip < deploy.log | grep -oE 'Total Upload: .*' | sed 's/Total Upload: //')" >> "$GITHUB_OUTPUT"
+          echo "startup=$(strip < deploy.log | grep -oE 'Worker Startup Time: .*' | sed 's/Worker Startup Time: //')" >> "$GITHUB_OUTPUT"
+
+      - id: access
+        name: Check the site is behind Access
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/")
+          location=$(curl -s -o /dev/null -w '%{redirect_url}' "$SITE/")
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "status $code, redirect host ${location%%/cdn-cgi*}"
           [ "$code" = "302" ] && [[ "$location" == *cloudflareaccess.com* ]]
+
+      - name: Summary
+        if: always()
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          TYPECHECK: ${{ steps.typecheck.outcome }}
+          TESTS: ${{ steps.tests.outcome }}
+          MIGRATE: ${{ steps.migrate.outcome }}
+          APPLIED: ${{ steps.migrate.outputs.applied }}
+          DEPLOY: ${{ steps.deploy.outcome }}
+          VERSION: ${{ steps.deploy.outputs.version }}
+          UPLOAD: ${{ steps.deploy.outputs.upload }}
+          STARTUP: ${{ steps.deploy.outputs.startup }}
+          ACCESS: ${{ steps.access.outcome }}
+          ACCESS_CODE: ${{ steps.access.outputs.code }}
+        run: |
+          icon() { case "$1" in success) echo "✅";; failure) echo "❌";; skipped) echo "⏭️ skipped";; *) echo "${1:-–}";; esac; }
+          tests="–"
+          failed=""
+          if [ -f test-results.json ]; then
+            tests=$(node -e 'const r=require("./test-results.json"); console.log(`${r.numPassedTests} passed, ${r.numFailedTests} failed in ${r.testResults.length} files`)')
+            failed=$(node -e 'const r=require("./test-results.json"); for (const f of r.testResults) for (const t of f.assertionResults) if (t.status==="failed") console.log(`- ${t.fullName}`)')
+          fi
+          short=${GITHUB_SHA:0:7}
+          {
+            echo "## Deploy divelog"
+            echo
+            echo "[${short}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}) by @${GITHUB_ACTOR}: ${COMMIT_MSG%%$'\n'*}"
+            echo
+            echo "| Step | Result | Details |"
+            echo "| --- | --- | --- |"
+            echo "| Type check | $(icon "$TYPECHECK") | |"
+            echo "| Tests | $(icon "$TESTS") | $tests |"
+            echo "| D1 migrations | $(icon "$MIGRATE") | applied: ${APPLIED:-–} |"
+            echo "| Deploy | $(icon "$DEPLOY") | version \`${VERSION:-–}\`, upload ${UPLOAD:-–}, startup ${STARTUP:-–} |"
+            echo "| Behind Access | $(icon "$ACCESS") | ${SITE} answered ${ACCESS_CODE:-–} |"
+            if [ -n "$failed" ]; then
+              echo
+              echo "### Failed tests"
+              echo "$failed"
+            fi
+            if [ "$DEPLOY" = "success" ]; then
+              echo
+              echo "Live at ${SITE}. Roll back with \`npx wrangler rollback\` from \`worker/\` if needed."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

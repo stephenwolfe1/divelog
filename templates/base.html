@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Dive Log{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/chart.umd.min.js"></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">Dive Log</a>
+    <nav>
+      <a href="/" class="{{ 'on' if request.url.path == '/' or request.url.path.startswith('/dive') }}">Dives</a>
+      <a href="/stats" class="{{ 'on' if request.url.path == '/stats' }}">Stats</a>
+    </nav>
+    <div class="units">
+      <a href="/units/metric" class="{{ 'on' if not f.imperial }}">m / °C</a>
+      <a href="/units/imperial" class="{{ 'on' if f.imperial }}">ft / °F</a>
+    </div>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

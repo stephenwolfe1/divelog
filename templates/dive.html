@@ -1,0 +1,357 @@
+{% extends "base.html" %}
+{% block title %}Dive {{ dive.seq or '' }} · {{ dive.place or 'Dive Log' }}{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="/static/leaflet/leaflet.css">
+  <script src="/static/leaflet/leaflet.js"></script>
+{% endblock %}
+{% block content %}
+<div class="crumbs">
+  <a href="/">← All dives</a>
+  <span class="spacer"></span>
+  {% if prev %}<a href="/dive/{{ prev.id }}">‹ Dive {{ dive.seq - 1 }}</a>{% endif %}
+  {% if next %}<a href="/dive/{{ next.id }}">Dive {{ dive.seq + 1 }} ›</a>{% endif %}
+</div>
+
+<h1>
+  {% if dive.seq %}<span class="muted">#{{ dive.seq }}</span>{% endif %}
+  {{ place_lines(dive)[0] or 'Unknown site' }}
+</h1>
+<p class="meta">
+  {{ f.date(dive.start_local, '%A, %B %d, %Y at %H:%M') }}
+  {% set title, where = place_lines(dive) %}{% if where %} · {{ where }}{% endif %}
+  {% if name_hint and name_hint != (dive.site or dive.place) %} · “{{ name_hint }}”{% endif %}
+  · <span class="pill {{ dive.source }}">{{ dive.source }}</span>{% if dive.device %} · {{ dive.device }}{% endif %}
+  {% if dive.lat and dive.lon %} · <a href="https://www.openstreetmap.org/?mlat={{ dive.lat }}&mlon={{ dive.lon }}#map=14/{{ dive.lat }}/{{ dive.lon }}" target="_blank" rel="noopener">map</a>{% endif %}
+</p>
+{% set dtags = parse_tags(dive.tags) %}
+{% if dtags %}<div class="tagbar head-tags">{% for t in dtags %}<a class="tag" href="/?tag={{ t|urlencode }}">{{ t }}</a>{% endfor %}</div>{% endif %}
+{% if saved %}<p class="flash">Saved.</p>{% endif %}
+{% if dive.hidden %}<p class="flash warn">Hidden: this dive isn't counted in your log or stats.</p>{% endif %}
+
+<section class="tiles">
+  <div class="tile"><div class="k">Max depth</div><div class="v">{{ f.depth(dive.max_depth_m) }}</div></div>
+  <div class="tile"><div class="k">Avg depth</div><div class="v">{{ f.depth(dive.avg_depth_m) }}</div></div>
+  <div class="tile"><div class="k">Duration</div><div class="v">{{ f.minutes(dive.duration_min) }}</div></div>
+  <div class="tile"><div class="k">Water</div><div class="v">{% if dive.min_temp_c is not none %}{{ f.temp(dive.min_temp_c) }}{% if dive.max_temp_c and dive.max_temp_c != dive.min_temp_c %}–{{ f.temp(dive.max_temp_c) }}{% endif %}{% else %}–{% endif %}</div></div>
+  <div class="tile"><div class="k">Gas</div><div class="v">{{ f.gas(dive.o2_pct, dive.he_pct) }}</div></div>
+  <div class="tile"><div class="k">Surface interval</div><div class="v">{{ f.minutes(dive.surface_interval_min) if dive.surface_interval_min else '–' }}</div></div>
+  {% if dive.source == 'watch' %}
+  <div class="tile"><div class="k">Heart rate</div><div class="v">{{ dive.avg_hr or '–' }}{% if dive.max_hr %}<small> / {{ dive.max_hr }} max</small>{% endif %}</div></div>
+  <div class="tile"><div class="k">CNS</div><div class="v">{{ dive.start_cns if dive.start_cns is not none else '–' }}→{{ dive.end_cns if dive.end_cns is not none else '–' }}%</div></div>
+  <div class="tile"><div class="k">Tissue N₂</div><div class="v">{{ dive.start_n2 if dive.start_n2 is not none else '–' }}→{{ dive.end_n2 if dive.end_n2 is not none else '–' }}%</div></div>
+  <div class="tile"><div class="k">Gradient factors</div><div class="v">{% if dive.gf_low %}{{ dive.gf_low }}/{{ dive.gf_high }}{% else %}–{% endif %}</div></div>
+  {% endif %}
+</section>
+
+{% if has_profile %}
+<section class="card">
+  <h2>Profile</h2>
+  <div class="chart-box"><canvas id="profile"></canvas></div>
+  <div class="legend-toggles">
+    <label><input type="checkbox" id="showTemp"> Temperature</label>
+    <label><input type="checkbox" id="showHr"> Heart rate</label>
+  </div>
+</section>
+<script>
+const P = {{ profile_json|safe }};
+const css = getComputedStyle(document.documentElement);
+const color = (n) => css.getPropertyValue(n).trim();
+const pts = (arr) => arr.map((v, i) => ({ x: P.t[i], y: v }));
+const chart = new Chart(document.getElementById('profile'), {
+  type: 'line',
+  data: { datasets: [
+    { label: 'Depth ({{ f.depth_unit }})', data: pts(P.depth), yAxisID: 'y', borderColor: color('--accent'),
+      backgroundColor: color('--accent-fill'), fill: 'start', pointRadius: 0, borderWidth: 2, tension: 0.2 },
+    { label: 'Temp ({{ f.temp_unit }})', data: pts(P.temp), yAxisID: 'y2', borderColor: color('--warm'),
+      pointRadius: 0, borderWidth: 1.5, hidden: true, stepped: true },
+    { label: 'Heart rate', data: pts(P.hr), yAxisID: 'y3', borderColor: color('--hr'),
+      pointRadius: 0, borderWidth: 1, hidden: true },
+  ]},
+  options: {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false },
+      tooltip: { callbacks: { title: (items) => items[0].parsed.x.toFixed(1) + ' min' } } },
+    scales: {
+      x: { type: 'linear', title: { display: true, text: 'minutes' }, ticks: { color: color('--muted') }, grid: { color: color('--grid') } },
+      y: { reverse: true, min: 0, title: { display: true, text: 'depth ({{ f.depth_unit }})' }, ticks: { color: color('--muted') }, grid: { color: color('--grid') } },
+      y2: { display: false, position: 'right', grid: { drawOnChartArea: false } },
+      y3: { display: false, position: 'right', grid: { drawOnChartArea: false } },
+    },
+  },
+});
+for (const [id, idx, axis] of [['showTemp', 1, 'y2'], ['showHr', 2, 'y3']]) {
+  document.getElementById(id).addEventListener('change', (e) => {
+    chart.data.datasets[idx].hidden = !e.target.checked;
+    chart.options.scales[axis].display = e.target.checked;
+    chart.update();
+  });
+}
+</script>
+{% elif dive.source == 'manual' %}
+<p class="meta">Manual entry, so there's no depth profile.</p>
+{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Location</h2>
+    <span class="muted small" id="coordLabel"></span>
+  </div>
+  {% if located == 'ok' %}<p class="flash">Location saved{% if request.query_params.get('n') %} for {{ request.query_params.get('n') }} dives that day{% endif %}. Suggestions below are updated.</p>
+  {% elif located == 'lookup-failed' %}<p class="flash warn">Location saved, but the place lookup failed (offline?). Run <code>uv run locate.py</code> later to fill in suggestions.</p>
+  {% elif located == 'cleared' %}<p class="flash">Picked location removed.</p>{% endif %}
+  <div class="map-search">
+    <input type="search" id="placeSearch" placeholder="Search a place, e.g. Bonaire, Blue Hole, Cozumel…">
+    <button type="button" class="ghost" id="placeGo">Find</button>
+  </div>
+  <div id="placeResults" class="chips"></div>
+  <div id="map"></div>
+  <p class="muted small">
+    {% if dive.lat is not none %}Blue dot: the watch's GPS fix. {% endif %}Click the map or drag the pin to set where you dived.
+  </p>
+  <form method="post" action="/dive/{{ dive.id }}/location" class="loc-form">
+    <input type="hidden" name="lat" id="pickLat">
+    <input type="hidden" name="lon" id="pickLon">
+    <label class="inline"><input type="checkbox" name="scope" value="day"> Also use for other dives that day with no location</label>
+    <button type="submit" name="action" value="save" id="saveLoc" disabled>Save location</button>
+    {% if dive.pick_lat is not none %}<button type="submit" name="action" value="clear" class="ghost danger">Remove picked location</button>{% endif %}
+  </form>
+  {% if dive.eff_lat is not none and (not hint or hint.via or hint.sites_pending) %}
+  <form method="post" action="/dive/{{ dive.id }}/lookup" class="loc-form" style="margin-top:8px">
+    <button type="submit" class="ghost">Look up place &amp; nearby sites now</button>
+    <span class="muted small">No place info saved for these coordinates yet.</span>
+  </form>
+  {% endif %}
+</section>
+<script>
+(() => {
+  const M = {{ map_json|safe }};
+  const map = L.map('map', { scrollWheelZoom: false }).setView(M.center, M.zoom);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+  if (M.watch) L.circleMarker(M.watch, { radius: 7, color: '#1d6fd6', fillOpacity: 0.8 }).addTo(map).bindTooltip('Watch GPS fix');
+  const lat = document.getElementById('pickLat'), lon = document.getElementById('pickLon');
+  const label = document.getElementById('coordLabel'), save = document.getElementById('saveLoc');
+  let pin = null;
+  function setPin(ll, dirty = true) {
+    if (!pin) {
+      pin = L.marker(ll, { draggable: true }).addTo(map);
+      pin.on('dragend', () => setPin(pin.getLatLng()));
+    } else pin.setLatLng(ll);
+    const p = L.latLng(ll);
+    lat.value = p.lat.toFixed(6); lon.value = p.lng.toFixed(6);
+    label.textContent = p.lat.toFixed(5) + ', ' + p.lng.toFixed(5) + (dirty ? ' (not saved)' : '');
+    save.disabled = !dirty;
+  }
+  if (M.picked) setPin(M.picked, false);
+  else if (M.watch) label.textContent = M.watch[0].toFixed(5) + ', ' + M.watch[1].toFixed(5) + ' (watch)';
+  map.on('click', (e) => setPin(e.latlng));
+  map.on('focus', () => map.scrollWheelZoom.enable());
+
+  const q = document.getElementById('placeSearch'), out = document.getElementById('placeResults');
+  async function search() {
+    if (!q.value.trim()) return;
+    out.textContent = 'Searching…';
+    try {
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=en&q=' + encodeURIComponent(q.value));
+      const rows = await r.json();
+      out.textContent = rows.length ? '' : 'No matches.';
+      for (const row of rows) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'chip'; b.textContent = row.display_name.split(',').slice(0, 3).join(',');
+        b.title = row.display_name;
+        b.onclick = () => {
+          const bb = row.boundingbox.map(Number);
+          map.fitBounds([[bb[0], bb[2]], [bb[1], bb[3]]], { maxZoom: 14 });
+          out.textContent = '';
+        };
+        out.appendChild(b);
+      }
+    } catch (e) { out.textContent = 'Search failed (offline?).'; }
+  }
+  document.getElementById('placeGo').onclick = search;
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+})();
+</script>
+
+{% if hint or name_hint %}
+<section class="card hints">
+  <h2>Location suggestions</h2>
+  {% if hint %}
+  <p class="muted small">
+    {% if hint.via %}No GPS on this dive. Using <a href="/dive/{{ hint.via.id }}">dive #{{ hint.via.seq }}</a> from the same trip.{% else %}From this dive's GPS{% if hint.display_name %}: {{ hint.display_name }}{% endif %}.{% endif %}
+  </p>
+  <div class="chips">
+    {% if hint.area %}<button type="button" class="chip" data-fill="location" data-value="{{ hint.area }}">Area: {{ hint.area }}</button>{% endif %}
+    {% if hint.region and hint.region != hint.area %}<button type="button" class="chip" data-fill="location" data-value="{{ hint.area ~ ', ' ~ hint.region if hint.area else hint.region }}">Area: {{ hint.area ~ ', ' if hint.area }}{{ hint.region }}</button>{% endif %}
+    {% if hint.country %}<button type="button" class="chip" data-fill="country" data-value="{{ hint.country }}">Country: {{ hint.country }}</button>{% endif %}
+  </div>
+  {% if hint.nearby_sites %}
+  <p class="muted small">Mapped dive sites nearby (OpenStreetMap):</p>
+  <div class="chips">
+    {% for s in hint.nearby_sites %}<button type="button" class="chip" data-fill="site" data-value="{{ s.name }}">{{ s.name }} <span class="muted">{{ (s.distance_m / 1000)|round(1) if s.distance_m >= 1000 else s.distance_m }}{{ ' km' if s.distance_m >= 1000 else ' m' }}</span></button>{% endfor %}
+  </div>
+  {% endif %}
+  {% if hint.dive_centres %}
+  <p class="muted small">Dive shops nearby:</p>
+  <div class="chips">
+    {% for s in hint.dive_centres %}<button type="button" class="chip" data-fill="operator" data-value="{{ s.name }}">{{ s.name }}</button>{% endfor %}
+  </div>
+  {% endif %}
+  {% endif %}
+  {% if name_hint %}
+  <p class="muted small">From the Garmin activity name:</p>
+  <div class="chips">
+    <button type="button" class="chip" data-fill="site" data-value="{{ name_hint }}">Site: {{ name_hint }}</button>
+  </div>
+  {% endif %}
+  <p class="muted small">Click a suggestion to put it in the form below, then Save.</p>
+</section>
+<script>
+document.querySelectorAll('.chip[data-fill]').forEach(b => b.addEventListener('click', () => {
+  const el = document.querySelector(`.enrich [name="${b.dataset.fill}"]`);
+  if (!el) return;
+  el.value = b.dataset.value;
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  el.focus();
+  el.classList.add('just-filled'); setTimeout(() => el.classList.remove('just-filled'), 900);
+}));
+</script>
+{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Your details</h2>
+    {% if prev_enrich %}<button type="button" class="ghost" id="copyPrev" title="Fill site, location, buddy, operator and gear from dive {{ dive.seq - 1 }}">Copy from previous dive</button>{% endif %}
+  </div>
+  <form method="post" class="enrich">
+    {% macro field(name, label, placeholder='', wide=false) %}
+      <label class="{{ 'wide' if wide }}"><span>{{ label }}</span>
+        <input name="{{ name }}" value="{{ dive[name] or '' }}" placeholder="{{ placeholder }}" {% if suggestions.get(name) %}list="dl-{{ name }}"{% endif %}>
+        {% if suggestions.get(name) %}<datalist id="dl-{{ name }}">{% for s in suggestions[name] %}<option value="{{ s }}">{% endfor %}</datalist>{% endif %}
+      </label>
+    {% endmacro %}
+    {{ field('site', 'Site', 'e.g. Spotted Bay') }}
+    {{ field('location', 'Area', dive.garmin_location or 'e.g. Bonaire') }}
+    {{ field('country', 'Country') }}
+    {{ field('buddy', 'Buddy', 'comma-separated') }}
+    {{ field('operator', 'Dive shop / boat') }}
+    {{ field('suit', 'Exposure suit', 'e.g. 3mm full') }}
+    {{ field('weight', 'Weight', 'e.g. 6 kg') }}
+    {{ field('tank', 'Tank', 'e.g. AL80, 200→50 bar') }}
+    {{ field('visibility', 'Visibility', 'e.g. 20 m') }}
+    <label><span>Rating</span>
+      <select name="rating">
+        <option value="">–</option>
+        {% for r in range(1, 6) %}<option value="{{ r }}" {{ 'selected' if dive.rating == r }}>{{ '★' * r }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="wide tag-field">
+      <span class="lbl">Tags</span>
+      <div class="tag-editor" id="tagEditor">
+        <span id="tagChips"></span>
+        <input id="tagInput" list="dl-tags" placeholder="Add a tag and press Enter (wreck, night, turtle…)" autocomplete="off">
+      </div>
+      <datalist id="dl-tags">{% for t in known_tags %}<option value="{{ t }}">{% endfor %}</datalist>
+      <input type="hidden" name="tags" id="tagsValue" value="{{ dive.tags or '' }}">
+    </div>
+    <label class="wide"><span>Notes</span><textarea name="notes" rows="5" placeholder="What you saw, conditions, anything worth remembering">{{ dive.notes or '' }}</textarea></label>
+    <div class="actions"><span id="saveStatus" class="save-status" aria-live="polite">Changes save automatically</span></div>
+  </form>
+</section>
+<script>
+(() => {
+  const hidden = document.getElementById('tagsValue'), chips = document.getElementById('tagChips');
+  const input = document.getElementById('tagInput');
+  const norm = (t) => t.trim().toLowerCase().replace(/^#/, '').replace(/\s+/g, ' ');
+  let tags = hidden.value.split(',').map(norm).filter(Boolean);
+  tags = [...new Set(tags)];
+  function draw(notify = true) {
+    chips.innerHTML = '';
+    for (const t of tags) {
+      const c = document.createElement('span'); c.className = 'tag';
+      c.textContent = t;
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×';
+      x.title = 'Remove ' + t;
+      x.onclick = () => { tags = tags.filter(v => v !== t); draw(); };
+      c.appendChild(x); chips.appendChild(c);
+    }
+    const before = hidden.value;
+    hidden.value = tags.join(', ');
+    if (notify && before !== hidden.value) hidden.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function add(raw) {
+    for (const t of raw.split(',').map(norm).filter(Boolean)) if (!tags.includes(t)) tags.push(t);
+    input.value = ''; draw();
+  }
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); if (input.value.trim()) add(input.value); }
+    else if (e.key === 'Backspace' && !input.value && tags.length) { tags.pop(); draw(); }
+  });
+  input.addEventListener('change', () => { if (input.value.trim()) add(input.value); });  // picked from suggestions
+  input.addEventListener('blur', () => { if (input.value.trim()) add(input.value); });
+  document.getElementById('tagEditor').addEventListener('click', () => input.focus());
+  draw(false);
+})();
+</script>
+<script>
+(() => {
+  const form = document.querySelector('form.enrich'), status = document.getElementById('saveStatus');
+  let timer = null, inflight = false, again = false, lastSent = new URLSearchParams(new FormData(form)).toString();
+  const show = (text, cls) => { status.textContent = text; status.className = 'save-status ' + (cls || ''); };
+  async function save() {
+    clearTimeout(timer); timer = null;
+    const body = new URLSearchParams(new FormData(form)).toString();
+    if (body === lastSent) return;
+    if (inflight) { again = true; return; }
+    inflight = true; show('Saving…', 'pending');
+    try {
+      const r = await fetch(form.action || location.pathname, {
+        method: 'POST', body, keepalive: true,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Autosave': '1' },
+      });
+      if (!r.ok) throw new Error(r.status);
+      lastSent = body;
+      show('Saved ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), 'ok');
+    } catch (e) {
+      show('Not saved, retrying…', 'err'); timer = setTimeout(save, 3000);
+    } finally {
+      inflight = false;
+      if (again) { again = false; save(); }
+    }
+  }
+  const soon = (ms) => { clearTimeout(timer); timer = setTimeout(save, ms); show('Editing…', 'pending'); };
+  form.addEventListener('input', (e) => { if (e.target.id !== 'tagInput') soon(800); });
+  form.addEventListener('change', (e) => { if (e.target.id !== 'tagInput') soon(150); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
+  form.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.id !== 'tagInput') { e.preventDefault(); save(); }
+  });
+  addEventListener('pagehide', save);
+  addEventListener('beforeunload', (e) => { if (timer || inflight) { save(); } });
+})();
+</script>
+{% if prev_enrich %}
+<script>
+const PREV = {{ prev_enrich|tojson }};
+document.getElementById('copyPrev').addEventListener('click', () => {
+  for (const k of ['site', 'location', 'country', 'buddy', 'operator', 'suit', 'weight', 'tank']) {
+    const el = document.querySelector(`[name="${k}"]`);
+    if (el && !el.value && PREV[k]) { el.value = PREV[k]; el.dispatchEvent(new Event('change', { bubbles: true })); }
+  }
+});
+</script>
+{% endif %}
+
+<form method="post" action="/dive/{{ dive.id }}/hide" class="hide-form">
+  {% if dive.hidden %}
+    <input type="hidden" name="hidden" value="0">
+    <button type="submit" class="ghost">Restore this dive to my log</button>
+  {% else %}
+    <input type="hidden" name="hidden" value="1">
+    <button type="submit" class="ghost danger">Not my dive: hide it</button>
+    <span class="muted">Keeps the data but leaves it out of numbering and stats.</span>
+  {% endif %}
+</form>
+{% endblock %}

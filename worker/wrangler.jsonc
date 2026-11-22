@@ -1,0 +1,23 @@
+// Code and bindings for the divelog Worker. The Worker itself, its custom domain,
+// Access and the D1 database are created by Terraform (terraform repo, services/divelog).
+{
+  "name": "divelog",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-11-20",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "assets": { "directory": "../static", "binding": "ASSETS", "run_worker_first": false },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "divelog",
+      "database_id": "cfe1bf34-71f4-411c-8ba9-38fb9312ac62",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "nameless-disk-4c78.cloudflareaccess.com",
+    "ACCESS_AUD": "732f860fec93a11d9bda4e648e62dc695299aeb37b388dc0847bca618baf9543"
+  }
+}

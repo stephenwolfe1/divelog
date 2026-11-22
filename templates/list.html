@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block content %}
+<form class="filters" method="get" action="/">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search sites, buddies, notes, tags…" autofocus>
+  <select name="year" onchange="this.form.submit()">
+    <option value="">All years</option>
+    {% for y in years %}<option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}
+  </select>
+  <select name="source" onchange="this.form.submit()">
+    <option value="">Watch + manual</option>
+    <option value="watch" {{ 'selected' if source == 'watch' }}>Watch dives</option>
+    <option value="manual" {{ 'selected' if source == 'manual' }}>Manual dives</option>
+  </select>
+  <select name="sort" onchange="this.form.submit()">
+    {% for k, label in [('newest','Newest'),('oldest','Oldest'),('deepest','Deepest'),('longest','Longest')] %}
+    <option value="{{ k }}" {{ 'selected' if k == sort }}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  {% if needs %}<input type="hidden" name="needs" value="{{ needs }}">{% endif %}
+  {% for t in active_tags %}<input type="hidden" name="tag" value="{{ t }}">{% endfor %}
+  <button type="submit">Search</button>
+</form>
+
+{% if tag_counts %}
+<div class="tagbar">
+  {% for t, n in tag_counts %}
+    <a class="tag {{ 'on' if t in active_tags }}" href="{{ tag_url(t) }}">{{ t }} <span class="n">{{ n }}</span></a>
+  {% endfor %}
+  {% if active_tags %}<a class="tag clear" href="{{ tag_url(None, only=True) }}">clear tags ×</a>{% endif %}
+</div>
+{% endif %}
+<p class="meta">
+  {{ dives|length }}{% if needs != 'hidden' %} of {{ total }}{% endif %} dives
+  {% if active_tags %} tagged {% for t in active_tags %}<span class="tag on small-tag">{{ t }}</span> {% endfor %}{% endif %}
+  {% if q or year or source or needs or active_tags %} · <a href="/">clear filters</a>{% endif %}
+  {% if missing_site and not needs %} · <a href="/?needs=site">{{ missing_site }} dives need a site</a>{% endif %}
+  {% if hidden and needs != 'hidden' %} · <a href="/?needs=hidden" class="muted">{{ hidden }} hidden</a>{% endif %}
+  {% if needs == 'hidden' %} · showing hidden dives (not counted){% endif %}
+</p>
+{% if filled is not none %}<p class="flash">Filled area/country on {{ filled }} dive{{ '' if filled == 1 else 's' }} from GPS.</p>{% endif %}
+{% if geo_ready and not needs %}
+<form method="post" action="/fill-locations" class="inline-form">
+  <button type="submit" class="ghost">Fill empty area &amp; country from GPS</button>
+  <span class="muted">Uses each dive's own GPS, or the nearest GPS dive within {{ 4 }} days (same trip). Doesn't overwrite anything you've typed.</span>
+</form>
+{% endif %}
+
+<div class="table-wrap">
+<table class="dives">
+  <thead>
+    <tr><th>#</th><th>Date</th><th>Site</th><th class="num">Max</th><th class="num">Time</th><th class="num">Water</th><th>Gas</th><th></th></tr>
+  </thead>
+  <tbody>
+  {% for d in dives %}
+    <tr onclick="location.href='/dive/{{ d.id }}'">
+      <td class="muted">{{ d.seq or "–" }}</td>
+      <td class="nowrap"><a href="/dive/{{ d.id }}">{{ f.date(d.start_local) }}</a><div class="sub">{{ f.date(d.start_local, '%H:%M') }}</div></td>
+      <td>
+        {% set title, where = place_lines(d) %}
+        {% if title %}{{ title }}{% else %}<span class="missing">Add site</span>{% endif %}
+        {% if where %}<div class="sub">{{ where }}</div>{% endif %}
+        {% if d.buddy %}<div class="sub">with {{ d.buddy }}</div>{% endif %}
+        {% set dtags = parse_tags(d.tags) %}{% if dtags %}<div class="row-tags">{% for t in dtags %}<a class="tag small-tag {{ 'on' if t in active_tags }}" href="{{ tag_url(t) }}" onclick="event.stopPropagation()">{{ t }}</a>{% endfor %}</div>{% endif %}
+      </td>
+      <td class="num">{{ f.depth(d.max_depth_m) }}</td>
+      <td class="num">{{ f.minutes(d.duration_min) }}</td>
+      <td class="num">{{ f.temp(d.min_temp_c) }}</td>
+      <td>{{ f.gas(d.o2_pct, d.he_pct) }}</td>
+      <td>{% if d.source == 'watch' %}<span class="pill watch" title="Recorded on watch, with profile">watch</span>{% else %}<span class="pill manual" title="Entered manually">manual</span>{% endif %}{% if d.rating %} <span class="stars">{{ '★' * d.rating }}</span>{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="empty">No dives match.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

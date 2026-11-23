@@ -41,6 +41,9 @@
   }
 
   // ------------------------------------------------------------ upload
+  // Some browsers give HEIC and MOV files no type; work it out from the name.
+  const BY_EXT = { heic: 'image/heic', heif: 'image/heif', mov: 'video/quicktime', mp4: 'video/mp4', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
+  const typeOf = (f) => f.type || BY_EXT[(f.name.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
   async function json(r) {
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
@@ -55,14 +58,14 @@
     uploads.appendChild(row);
     const bar = row.querySelector('progress'), status = row.querySelector('.status');
 
-    const isVideo = file.type.startsWith('video/');
+    const isVideo = typeOf(file).startsWith('video/');
     let info = {};
     try { info = isVideo ? await videoInfo(file) : await photoInfo(file); } catch { /* upload without a thumbnail */ }
 
     const start = await json(await fetch(`/dive/${diveId}/media`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        filename: file.name, content_type: file.type || (isVideo ? 'video/mp4' : 'image/jpeg'), bytes: file.size,
+        filename: file.name, content_type: typeOf(file), bytes: file.size,
         width: info.width, height: info.height, duration_s: info.duration_s,
         taken_at: file.lastModified ? new Date(file.lastModified).toISOString() : null,
       }),
@@ -98,7 +101,7 @@
   }
 
   async function uploadAll(files) {
-    const list = [...files].filter((f) => /^(image|video)\//.test(f.type) || /\.(heic|heif|mov|mp4)$/i.test(f.name));
+    const list = [...files].filter((f) => /^(image|video)\//.test(typeOf(f)));
     if (!list.length) return;
     let failed = 0;
     for (const f of list) {  // one file at a time; parts of each file go in parallel

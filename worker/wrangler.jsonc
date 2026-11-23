@@ -16,6 +16,7 @@
       "migrations_dir": "migrations"
     }
   ],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "divelog-media" }],
   "vars": {
     "ACCESS_TEAM_DOMAIN": "wolfelabs.cloudflareaccess.com",
     "ACCESS_AUD": "732f860fec93a11d9bda4e648e62dc695299aeb37b388dc0847bca618baf9543"

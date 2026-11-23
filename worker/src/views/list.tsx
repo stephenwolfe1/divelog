@@ -111,6 +111,7 @@ export function ListPage(p: ListProps) {
                       ? <span class="pill watch" title="Recorded on watch, with profile">watch</span>
                       : <span class="pill manual" title="Entered manually">manual</span>}
                     {d.rating ? <> <span class="stars">{"★".repeat(d.rating)}</span></> : null}
+                    {d.media_count ? <> <span class="media-count" title={`${d.media_count} photos/videos`}>📷 {d.media_count}</span></> : null}
                   </td>
                 </tr>
               );

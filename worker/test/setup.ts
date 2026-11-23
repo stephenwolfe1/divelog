@@ -4,6 +4,7 @@ import { applyD1Migrations, env } from "cloudflare:test";
 // the next day, and a dive that is not mine (hidden).
 await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
 await env.DB.batch([
+  env.DB.prepare("DELETE FROM media"),
   env.DB.prepare("DELETE FROM samples"),
   env.DB.prepare("DELETE FROM enrichment"),
   env.DB.prepare("DELETE FROM geo"),

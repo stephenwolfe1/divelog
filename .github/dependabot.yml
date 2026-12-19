@@ -1,0 +1,16 @@
+# Weekly dependency updates, grouped so each ecosystem is one PR. Actions are pinned to commit SHAs;
+# Dependabot keeps the SHAs and their version comments up to date.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: npm
+    directory: /worker
+    schedule: { interval: weekly }
+    groups: { worker: { patterns: ["*"] } }
+  - package-ecosystem: uv
+    directory: /
+    schedule: { interval: weekly }
+    groups: { python: { patterns: ["*"] } }

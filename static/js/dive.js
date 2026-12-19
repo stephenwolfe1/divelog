@@ -47,12 +47,20 @@
 
   // ------------------------------------------------------------ map picker
   const M = data('map-data');
-  if (M && document.getElementById('map')) {
-    const map = L.map('map', { scrollWheelZoom: false }).setView(M.center, M.zoom);
+  const map = M && document.getElementById('map') ? L.map('map', { scrollWheelZoom: false }).setView(M.center, M.zoom) : null;
+  if (map) {
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'
     }).addTo(map);
     if (M.watch) L.circleMarker(M.watch, { radius: 7, color: '#1d6fd6', fillOpacity: 0.8 }).addTo(map).bindTooltip('Watch GPS fix');
+    map.on('focus', () => map.scrollWheelZoom.enable());
+  }
+  // Read-only viewers get the map with a fixed pin; editors can pick and save a location.
+  if (map && M.readonly) {
+    if (M.picked) L.marker(M.picked).addTo(map);
+    const at = M.picked || M.watch, label = document.getElementById('coordLabel');
+    if (at && label) label.textContent = at[0].toFixed(5) + ', ' + at[1].toFixed(5);
+  } else if (map) {
     const lat = document.getElementById('pickLat'), lon = document.getElementById('pickLon');
     const label = document.getElementById('coordLabel'), save = document.getElementById('saveLoc');
     let pin = null;
@@ -69,7 +77,6 @@
     if (M.picked) setPin(M.picked, false);
     else if (M.watch) label.textContent = M.watch[0].toFixed(5) + ', ' + M.watch[1].toFixed(5) + ' (watch)';
     map.on('click', (e) => setPin(e.latlng));
-    map.on('focus', () => map.scrollWheelZoom.enable());
 
     const q = document.getElementById('placeSearch'), out = document.getElementById('placeResults');
     async function search() {

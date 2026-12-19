@@ -117,7 +117,7 @@ Set `DIVELOG_HOST=0.0.0.0` (and optionally `DIVELOG_PORT`) to serve on your netw
 
 ## Cloudflare
 
-The site also runs on Cloudflare at https://divelog.swolfe.io, as a TypeScript Worker (Hono) in `worker/` with the dive data in D1. Cloudflare Access lets only the owner in, and the Worker checks the Access token on every request as well. The Worker, its domain, Access, D1, the R2 buckets and the API tokens are managed with Terraform in the `terraform` repo (`services/divelog`), which writes the tokens and IDs to Vault at `terraform/divelog`. Wrangler only ships the code.
+The site also runs on Cloudflare at https://divelog.swolfe.io, as a TypeScript Worker (Hono) in `worker/` with the dive data in D1. Cloudflare Access lets in the owner plus any viewer emails listed in Terraform (`access.viewer_emails`), who sign in with a one-time PIN. The Worker checks the Access token on every request as well and gives each request a role from its email: only `EDITOR_EMAILS` (a Worker secret, set with `npx wrangler secret put EDITOR_EMAILS`) can change anything, and everyone else gets read-only pages without hidden dives. To try the read-only site locally, run `npx wrangler dev --var ACCESS_AUD: --var LOCAL_ROLE:viewer`. The Worker, its domain, Access, D1, the R2 buckets and the API tokens are managed with Terraform in the `terraform` repo (`services/divelog`), which writes the tokens and IDs to Vault at `terraform/divelog`. Wrangler only ships the code.
 
 `worker/` is a port of `app.py` and the templates, using the same routes and SQL. The page scripts live in `static/js/`, and `static/` is served as the Worker's assets. The Python app still works locally.
 

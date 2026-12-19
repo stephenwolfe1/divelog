@@ -124,3 +124,46 @@ describe("access", () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe("viewers", () => {
+  const viewer = { ...env, LOCAL_ROLE: "viewer" };
+  const vget = (path: string) => app.request(path, {}, viewer);
+  const vsend = (path: string, method = "POST", body: BodyInit = new URLSearchParams({ x: "1" })) =>
+    app.request(path, { method, body }, viewer);
+
+  it("refuses every change", async () => {
+    const before = await env.DB.prepare("SELECT * FROM enrichment ORDER BY dive_id").all();
+    for (const path of ["/dive/101", "/dive/101/location", "/dive/101/lookup", "/fill-locations", "/dive/101/hide",
+      "/dive/101/media", "/media/m1/complete", "/media/m1/caption", "/media/m1/move", "/media/m1/delete"]) {
+      expect((await vsend(path)).status, path).toBe(403);
+    }
+    for (const path of ["/media/m1/part/1", "/media/m1/thumb"]) expect((await vsend(path, "PUT")).status, path).toBe(403);
+    expect((await vsend("/dive/101", "DELETE")).status).toBe(403);
+    expect(await env.DB.prepare("SELECT * FROM enrichment ORDER BY dive_id").all()).toEqual(before);
+  });
+
+  it("shows the list without edit prompts or hidden dives", async () => {
+    const html = await (await vget("/")).text();
+    expect(html).toContain("2 of 2 dives");
+    expect(html).not.toContain("hidden</a>");
+    expect(html).not.toContain("/fill-locations");
+    expect(await (await vget("/?needs=hidden")).text()).not.toContain("/dive/103");
+    expect((await vget("/dive/103")).status).toBe(404);
+  });
+
+  it("shows dive details read-only", async () => {
+    const html = await (await vget("/dive/101")).text();
+    expect(html).toContain("1000 Steps");
+    expect(html).toContain("Sam, Alex");
+    expect(html).toContain('id="map-data"');
+    expect(html).toContain('"readonly":true');
+    expect(html).not.toContain('method="post"');
+    expect(html).not.toContain("mediaInput");
+    expect(html).not.toContain("Location suggestions");
+  });
+
+  it("can still use GET-only routes like switching units", async () => {
+    expect((await vget("/units/imperial")).status).toBe(303);
+    expect((await vget("/stats")).status).toBe(200);
+  });
+});

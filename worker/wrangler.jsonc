@@ -17,8 +17,12 @@
     }
   ],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "divelog-media" }],
+  // EDITOR_EMAILS (who can change things, comma-separated) is a Worker secret, set with
+  // `npx wrangler secret put EDITOR_EMAILS`. Without it everyone, the owner too, is read-only.
   "vars": {
     "ACCESS_TEAM_DOMAIN": "wolfelabs.cloudflareaccess.com",
-    "ACCESS_AUD": "732f860fec93a11d9bda4e648e62dc695299aeb37b388dc0847bca618baf9543"
+    "ACCESS_AUD": "732f860fec93a11d9bda4e648e62dc695299aeb37b388dc0847bca618baf9543",
+    // "true" makes the site public: no Access token means an anonymous viewer.
+    "PUBLIC": "false"
   }
 }

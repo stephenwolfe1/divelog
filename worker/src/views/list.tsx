@@ -18,6 +18,7 @@ export interface ListProps {
   source: string;
   sort: string;
   needs: string;
+  canEdit: boolean;
   tagCounts: [string, number][];
   activeTags: string[];
   tagUrl: (tag: string | null, only?: boolean) => string;
@@ -62,14 +63,14 @@ export function ListPage(p: ListProps) {
         {p.dives.length}{p.needs !== "hidden" && ` of ${p.total}`} dives
         {p.activeTags.length > 0 && <> tagged {p.activeTags.map((t) => <><span class="tag on small-tag">{t}</span> </>)}</>}
         {anyFilter ? <> · <a href="/">clear filters</a></> : null}
-        {p.missingSite > 0 && !p.needs && <> · <a href="/?needs=site">{p.missingSite} dives need a site</a></>}
-        {p.hidden > 0 && p.needs !== "hidden" && <> · <a href="/?needs=hidden" class="muted">{p.hidden} hidden</a></>}
+        {p.canEdit && p.missingSite > 0 && !p.needs && <> · <a href="/?needs=site">{p.missingSite} dives need a site</a></>}
+        {p.canEdit && p.hidden > 0 && p.needs !== "hidden" && <> · <a href="/?needs=hidden" class="muted">{p.hidden} hidden</a></>}
         {p.needs === "hidden" && " · showing hidden dives (not counted)"}
       </p>
       {p.filled != null && (
         <p class="flash">Filled area/country on {p.filled} dive{p.filled === 1 ? "" : "s"} from GPS.</p>
       )}
-      {p.geoReady && !p.needs && (
+      {p.canEdit && p.geoReady && !p.needs && (
         <form method="post" action="/fill-locations" class="inline-form">
           <button type="submit" class="ghost">Fill empty area &amp; country from GPS</button>
           <span class="muted">Uses each dive's own GPS, or the nearest GPS dive within {TRIP_WINDOW_DAYS} days (same trip). Doesn't overwrite anything you've typed.</span>
@@ -91,7 +92,7 @@ export function ListPage(p: ListProps) {
                   <td class="muted">{d.seq || "–"}</td>
                   <td class="nowrap"><a href={`/dive/${d.id}`}>{f.date(d.start_local)}</a><div class="sub">{f.date(d.start_local, "time")}</div></td>
                   <td>
-                    {title ? title : <span class="missing">Add site</span>}
+                    {title ? title : p.canEdit ? <span class="missing">Add site</span> : <span class="muted">Unknown site</span>}
                     {where && <div class="sub">{where}</div>}
                     {d.buddy && <div class="sub">with {d.buddy}</div>}
                     {dtags.length > 0 && (

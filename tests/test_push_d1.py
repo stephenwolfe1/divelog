@@ -75,7 +75,7 @@ def test_first_push_sends_everything_and_numbers_dives():
     ]
     assert d1.query("SELECT COUNT(*) AS n FROM samples")[0]["n"] == 2100
     assert report.samples_dives == 2 and report.samples_rows == 2100
-    assert len(report.dives_new) == 3
+    assert report.dives_new == 3
     assert sorted(calls) == [(12.1, -68.3), (21.9, -160.2)]
     geo = d1.query("SELECT dive_id, area, nearby_sites FROM geo ORDER BY dive_id")
     assert geo[0] == {"dive_id": 1, "area": "Somewhere", "nearby_sites": '[{"name": "Reef", "distance_m": 10}]'}
@@ -92,7 +92,7 @@ def test_second_push_only_sends_changes_and_keeps_site_edits():
     more = DIVES + [(4, "2024-03-03 09:00:00", "Hilma Hooker", None, None, 50)]
     report = push_d1.push(local_db(more), d1, locate_fn=fake_locate(calls))
 
-    assert report.dives_new == ["2024-03-03 09:00:00  Hilma Hooker"]
+    assert report.dives_new == 1
     assert report.samples_dives == 1  # only the new dive's profile
     assert calls == [(21.95, -160.25)]  # only the picked pin is new
     assert d1.query("SELECT id, seq FROM dives ORDER BY id") == [
@@ -118,7 +118,7 @@ def test_dry_run_writes_nothing():
     d1 = FakeD1()
     report = push_d1.push(local_db(DIVES), d1, dry_run=True, locate_fn=lambda *a: pytest.fail("no lookups"))
     assert d1.writes == 0
-    assert len(report.dives_new) == 3 and report.looked_up == 2
+    assert report.dives_new == 3 and report.looked_up == 2
 
 
 @pytest.mark.parametrize("value, sql", [

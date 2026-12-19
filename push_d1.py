@@ -27,7 +27,7 @@ import math
 import os
 import sqlite3
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
@@ -138,7 +138,7 @@ def geo_statement(dive_id: int, row: dict) -> str:
 @dataclass
 class Report:
     dives_local: int = 0
-    dives_new: list[str] = field(default_factory=list)
+    dives_new: int = 0
     samples_dives: int = 0
     samples_rows: int = 0
     looked_up: int = 0
@@ -148,11 +148,10 @@ class Report:
         lines = [f"## Dive sync{' (dry run)' if dry_run else ''}", "",
                  "| | |", "| --- | --- |",
                  f"| Dives in Garmin export | {self.dives_local} |",
-                 f"| New dives | {len(self.dives_new)} |",
+                 f"| New dives | {self.dives_new} |",
                  f"| Profiles sent | {self.samples_dives} dives, {self.samples_rows} samples |",
                  f"| Place lookups | {self.looked_up} done, {self.lookup_failed} failed |"]
-        if self.dives_new:
-            lines += ["", "New dives:", ""] + [f"- {d}" for d in self.dives_new]
+        # Counts only: the sync's logs and summary never name dives, dates or places.
         return "\n".join(lines) + "\n"
 
 
@@ -166,7 +165,7 @@ def push(con: sqlite3.Connection, d1: Database, *, dry_run: bool = False, locate
     dives = local_rows(con, "SELECT * FROM dives ORDER BY start_gmt")
     report.dives_local = len(dives)
     remote_ids = {r["id"] for r in d1.query("SELECT id FROM dives")}
-    report.dives_new = [f"{d['start_local']}  {d['name'] or ''}".strip() for d in dives if d["id"] not in remote_ids]
+    report.dives_new = sum(d["id"] not in remote_ids for d in dives)
 
     # Profiles: resend a dive's samples when the counts differ (new dive, or re-exported).
     remote_counts = {r["dive_id"]: r["n"] for r in d1.query("SELECT dive_id, COUNT(*) AS n FROM samples GROUP BY dive_id")}

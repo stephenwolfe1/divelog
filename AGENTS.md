@@ -39,5 +39,6 @@ Key invariants:
 - `enrichment` (user-entered details) and `geo` are never rebuilt or overwritten by `build_db.py` or `push_d1.py`; only `dives` and `samples` are derived. A pin picked on the site wins over the watch's GPS.
 - D1 schema changes go in `worker/migrations/` as new numbered SQL files. `tests/test_push_d1.py` runs `push_d1.py` against an in-memory copy of that schema, so keep them consistent.
 - The Worker verifies the Cloudflare Access token on every request (`worker/src/access.ts`), in addition to Access itself.
+- Roles come from the verified Access email: `EDITOR_EMAILS` (a Worker secret, never in the repo) are editors, everyone else Access lets in is a read-only viewer. The Worker middleware refuses every non-GET request from a viewer, so new mutating routes are covered automatically; views take a `canEdit` flag to hide edit controls, and viewers never see hidden dives. `PUBLIC=true` would admit requests with no token as anonymous viewers. The local `app.py` has no auth and is always an editor.
 - Infrastructure (Worker, domain, Access, D1, R2, tokens) is managed by Terraform in the separate `terraform` repo (`services/divelog`); wrangler only ships code. Secrets never go in this repo.
 - Garmin JSON reports depth in cm and surface interval in ms; `build_db.py` normalizes to m, °C, minutes (preferring FIT `dive_summary`).

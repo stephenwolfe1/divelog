@@ -1,5 +1,7 @@
 // Verifies the Cloudflare Access JWT on every request, so the Worker fails closed if a route
-// ever bypasses Access. Skipped when ACCESS_AUD is unset (local dev and tests).
+// ever bypasses Access, and decides each request's role from the verified email. Access decides
+// who may sign in; the Worker decides who may change anything. Skipped when ACCESS_AUD is unset
+// (local dev and tests).
 
 interface Jwk extends JsonWebKey { kid: string }
 
@@ -21,7 +23,21 @@ async function accessKeys(teamDomain: string, fetcher: typeof fetch): Promise<Ma
 
 const b64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
-/** Returns the signed-in email, or null if the token is missing or invalid. */
+export type Role = "editor" | "viewer";
+
+/** Splits a comma-separated setting into trimmed, lower-cased, non-empty items. */
+export const parseList = (s: string | undefined) =>
+  (s ?? "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean);
+
+/** Editors are the emails in EDITOR_EMAILS; everyone else (including anonymous) can only read. */
+export function roleFor(email: string | null, editorEmails: string | undefined): Role {
+  return email && parseList(editorEmails).includes(email.toLowerCase()) ? "editor" : "viewer";
+}
+
+/**
+ * Returns the signed-in email, or null if the token is missing or invalid. `aud` may list
+ * several audience tags, comma-separated (for example the site's app and a /login app).
+ */
 export async function verifyAccessJwt(
   token: string | undefined, teamDomain: string, aud: string, fetcher: typeof fetch = fetch,
 ): Promise<string | null> {
@@ -37,7 +53,8 @@ export async function verifyAccessJwt(
       "RSASSA-PKCS1-v1_5", key, b64url(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
     const auds: string[] = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
     const now = Date.now() / 1000;
-    if (!ok || !auds.includes(aud) || payload.iss !== `https://${teamDomain}` || !(payload.exp > now)) return null;
+    const allowed = parseList(aud);
+    if (!ok || !auds.some((a) => allowed.includes(String(a).toLowerCase())) || payload.iss !== `https://${teamDomain}` || !(payload.exp > now)) return null;
     return payload.email ?? "";
   } catch {
     return null;

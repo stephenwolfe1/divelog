@@ -291,10 +291,11 @@ def cmd_sync(args) -> None:
                 files = [] if args.no_fit else save_fit(g.download(aid), folder, aid)
                 (folder / ".complete").write_text(datetime.now(timezone.utc).isoformat())
                 new += 1
-                print(f"  saved {aid}  {act.get('startTimeLocal', '')}  {act.get('activityName', '')}  {files}")
+                if args.verbose:  # off by default so CI logs carry counts only, not dive names or times
+                    print(f"  saved {aid}  {act.get('startTimeLocal', '')}  {act.get('activityName', '')}  {files}")
             except Exception as exc:  # keep going; the dive is retried next run
                 failed += 1
-                print(f"  FAILED {aid}: {exc}", file=sys.stderr)
+                print(f"  FAILED {aid}: {exc}" if args.verbose else f"  FAILED: {type(exc).__name__}", file=sys.stderr)
             if args.max and new >= args.max:
                 break
         if (args.max and new >= args.max) or len(page) < PAGE_SIZE:

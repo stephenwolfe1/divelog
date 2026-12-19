@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
-import { verifyAccessJwt } from "./access";
+import { type Role, roleFor, verifyAccessJwt } from "./access";
 import {
   all, COUNTED, countTags, DIVE_SELECT, type Dive, diveContext, ENRICH_FIELDS, first, LIST_META_SQL, type ListMeta,
   locationHint, NEEDS_SITE, now, RENUMBER_SQL, saveGeo, type LookupResult,
@@ -18,21 +18,42 @@ export interface Env {
   DB: D1Database;
   MEDIA: R2Bucket;
   ACCESS_TEAM_DOMAIN?: string;
+  /** Access audience tag(s), comma-separated. Unset turns the Access check off (local dev, tests). */
   ACCESS_AUD?: string;
+  /** Emails that may change things, comma-separated (a Worker secret). Everyone else who gets in can only read. */
+  EDITOR_EMAILS?: string;
+  /** "true" lets requests with no valid Access token in as anonymous viewers (a public site). */
+  PUBLIC?: string;
+  /** Role to use when ACCESS_AUD is unset: "viewer" to try the read-only site locally. Default editor. */
+  LOCAL_ROLE?: string;
 }
 
-type C = Context<{ Bindings: Env }>;
+type AppEnv = { Bindings: Env; Variables: { role: Role } };
+type C = Context<AppEnv>;
 
-export const app = new Hono<{ Bindings: Env }>();
+export const app = new Hono<AppEnv>();
+
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 app.use("*", async (c, next) => {
+  let role: Role;
   if (c.env.ACCESS_AUD) {
-    const email = await verifyAccessJwt(
-      c.req.header("Cf-Access-Jwt-Assertion"), c.env.ACCESS_TEAM_DOMAIN ?? "", c.env.ACCESS_AUD);
-    if (email === null) return c.text("Forbidden", 403);
+    // Behind Access the token comes as a header. On paths Access bypasses (a public site) there is no
+    // header, but a signed-in editor still has the CF_Authorization cookie, which is verified the same way.
+    const token = c.req.header("Cf-Access-Jwt-Assertion") ?? getCookie(c, "CF_Authorization");
+    const email = await verifyAccessJwt(token, c.env.ACCESS_TEAM_DOMAIN ?? "", c.env.ACCESS_AUD);
+    if (email === null && c.env.PUBLIC !== "true") return c.text("Forbidden", 403);
+    role = roleFor(email, c.env.EDITOR_EMAILS);
+  } else {
+    role = c.env.LOCAL_ROLE === "viewer" ? "viewer" : "editor";
   }
+  // One rule for every route, including ones added later: only editors can change anything.
+  if (role !== "editor" && !READ_METHODS.has(c.req.method)) return c.text("This dive log is read-only for you.", 403);
+  c.set("role", role);
   await next();
 });
+
+const canEdit = (c: C) => c.get("role") === "editor";
 
 app.route("/", media);
 
@@ -71,7 +92,9 @@ app.get("/", async (c) => {
   const filled = filledRaw != null && /^\d+$/.test(filledRaw) ? Number(filledRaw) : null;
   const activeTags = parseTags((c.req.queries("tag") ?? []).join(","));
 
-  const where = [needs === "hidden" ? "COALESCE(e.hidden, 0) = 1" : COUNTED];
+  const editor = canEdit(c);
+  // Viewers never see hidden dives (they're usually someone else's).
+  const where = [needs === "hidden" && editor ? "COALESCE(e.hidden, 0) = 1" : COUNTED];
   const params: unknown[] = [];
   if (q) {
     where.push("(d.name LIKE ? OR d.garmin_location LIKE ? OR e.site LIKE ? OR e.location LIKE ? " +
@@ -80,7 +103,7 @@ app.get("/", async (c) => {
   }
   if (/^\d+$/.test(year)) { where.push("substr(d.start_local, 1, 4) = ?"); params.push(year); }
   if (source === "watch" || source === "manual") { where.push("d.source = ?"); params.push(source); }
-  if (needs === "site") where.push(NEEDS_SITE);
+  if (needs === "site" && editor) where.push(NEEDS_SITE);
   const sql = `${DIVE_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${ORDER[sort] ?? ORDER.newest}`;
 
   // Two statements in one D1 round trip: each separate D1 call costs CPU on the free plan's 10 ms budget.
@@ -113,7 +136,7 @@ app.get("/", async (c) => {
   return c.html(<ListPage
     path={url.pathname} f={fmt(c)} dives={dives} years={years}
     total={meta.total} missingSite={meta.missing} hidden={meta.hidden} geoReady={meta.geo > 0}
-    filled={filled} q={q} year={year} source={source} sort={sort} needs={needs}
+    filled={filled} q={q} year={year} source={source} sort={sort} needs={editor ? needs : ""} canEdit={editor}
     tagCounts={tagCounts} activeTags={activeTags} tagUrl={tagUrl}
   />);
 });
@@ -134,7 +157,7 @@ app.get("/dive/:id", async (c) => {
   const db = c.env.DB, id = diveId(c);
   if (id == null) return notFound(c);
   const dive = await first<Dive>(db, `${DIVE_SELECT} WHERE d.id = ?`, id);
-  if (!dive) return notFound(c);
+  if (!dive || (dive.hidden && !canEdit(c))) return notFound(c);
   const ctx = await diveContext(db, dive);
   const { samples, prev, next, hint, knownTags, suggestions, prevEnrich, mediaItems } = ctx;
 
@@ -162,8 +185,9 @@ app.get("/dive/:id", async (c) => {
   return c.html(<DivePage
     path={new URL(c.req.url).pathname} f={f} dive={dive} profile={profile} hint={viewHint}
     nameHint={meaningfulName(dive.name)} located={c.req.query("located") ?? ""} locatedCount={c.req.query("n") ?? null}
-    knownTags={knownTags} map={mapSetup(dive, hint)} prev={prev} next={next}
+    knownTags={knownTags} map={{ ...mapSetup(dive, hint), readonly: !canEdit(c) }} prev={prev} next={next}
     prevEnrich={prevEnrich} suggestions={suggestions} saved={c.req.query("saved") === "1"} media={mediaItems}
+    canEdit={canEdit(c)}
   />);
 });
 

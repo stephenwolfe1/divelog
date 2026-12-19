@@ -27,38 +27,51 @@ export interface DiveProps {
   suggestions: Record<string, string[]>;
   saved: boolean;
   media: Media[];
+  /** False for read-only viewers: no forms, upload or edit controls. */
+  canEdit: boolean;
 }
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
-function Gallery({ diveId, items }: { diveId: number; items: Media[] }) {
+function Gallery({ diveId, items, canEdit }: { diveId: number; items: Media[]; canEdit: boolean }) {
+  if (!canEdit && !items.length) return null;
   return (
     <section class="card" id="media">
       <div class="card-head">
         <h2>Photos &amp; videos</h2>
-        <label class="ghost-button">
-          Add photos or videos
-          <input type="file" id="mediaInput" accept="image/*,video/*" multiple hidden data-dive={String(diveId)} />
-        </label>
+        {canEdit && (
+          <label class="ghost-button">
+            Add photos or videos
+            <input type="file" id="mediaInput" accept="image/*,video/*" multiple hidden data-dive={String(diveId)} />
+          </label>
+        )}
       </div>
-      <div id="dropZone" class="drop-zone">Drop photos or videos here</div>
-      <div id="uploads"></div>
+      {canEdit && (
+        <>
+          <div id="dropZone" class="drop-zone">Drop photos or videos here</div>
+          <div id="uploads"></div>
+        </>
+      )}
       {items.length > 0 && (
         <div class="gallery">
           {items.map((m, i) => (
             <figure class="media-tile" data-id={m.id} data-kind={m.kind}>
-              <a href={`/media/${m.id}/file`} class="media-open" data-kind={m.kind} data-index={String(i)}>
+              <a href={`/media/${m.id}/file`} class="media-open" data-kind={m.kind} data-index={String(i)} data-caption={m.caption ?? ""}>
                 {m.thumb_key
                   ? <img src={`/media/${m.id}/thumb`} alt={m.caption ?? m.filename ?? ""} loading="lazy" />
                   : <span class="media-placeholder">{m.kind === "video" ? "Video" : "Photo"}</span>}
                 {m.kind === "video" && <span class="media-badge">▶ {m.duration_s ? clock(m.duration_s) : ""}</span>}
               </a>
-              <input class="media-caption" value={m.caption ?? ""} placeholder="Caption" data-id={m.id} />
-              <div class="media-actions">
-                <form method="post" action={`/media/${m.id}/move`}><input type="hidden" name="dir" value="up" /><button class="ghost" title="Move earlier" disabled={i === 0}>←</button></form>
-                <form method="post" action={`/media/${m.id}/move`}><input type="hidden" name="dir" value="down" /><button class="ghost" title="Move later" disabled={i === items.length - 1}>→</button></form>
-                <form method="post" action={`/media/${m.id}/delete`} class="media-delete"><button class="ghost danger" title="Delete">Delete</button></form>
-              </div>
+              {canEdit ? (
+                <>
+                  <input class="media-caption" value={m.caption ?? ""} placeholder="Caption" data-id={m.id} />
+                  <div class="media-actions">
+                    <form method="post" action={`/media/${m.id}/move`}><input type="hidden" name="dir" value="up" /><button class="ghost" title="Move earlier" disabled={i === 0}>←</button></form>
+                    <form method="post" action={`/media/${m.id}/move`}><input type="hidden" name="dir" value="down" /><button class="ghost" title="Move later" disabled={i === items.length - 1}>→</button></form>
+                    <form method="post" action={`/media/${m.id}/delete`} class="media-delete"><button class="ghost danger" title="Delete">Delete</button></form>
+                  </div>
+                </>
+              ) : m.caption ? <figcaption class="media-caption-text">{m.caption}</figcaption> : null}
             </figure>
           ))}
         </div>
@@ -74,6 +87,29 @@ function Gallery({ diveId, items }: { diveId: number; items: Media[] }) {
 }
 
 const dash = (v: unknown) => (v == null ? "–" : String(v));
+
+const DETAILS: [keyof Dive & string, string][] = [
+  ["site", "Site"], ["location", "Area"], ["country", "Country"], ["buddy", "Buddy"], ["operator", "Dive shop / boat"],
+  ["suit", "Exposure suit"], ["weight", "Weight"], ["tank", "Tank"], ["visibility", "Visibility"],
+];
+
+/** The "Your details" card for read-only viewers: just the values that were filled in. */
+function Details({ dive }: { dive: Dive }) {
+  const rows = DETAILS.filter(([k]) => dive[k] != null && dive[k] !== "");
+  if (!rows.length && !dive.rating && !dive.notes) return null;
+  return (
+    <section class="card">
+      <h2>Details</h2>
+      {(rows.length > 0 || dive.rating) && (
+        <dl class="details">
+          {rows.map(([k, label]) => <div><dt>{label}</dt><dd>{String(dive[k])}</dd></div>)}
+          {dive.rating ? <div><dt>Rating</dt><dd class="stars">{"★".repeat(dive.rating)}</dd></div> : null}
+        </dl>
+      )}
+      {dive.notes && <p class="notes">{dive.notes}</p>}
+    </section>
+  );
+}
 
 export function DivePage(p: DiveProps) {
   const { f, dive, hint } = p;
@@ -161,9 +197,20 @@ export function DivePage(p: DiveProps) {
         <p class="meta">Manual entry, so there's no depth profile.</p>
       ) : null}
 
-      <Gallery diveId={dive.id} items={p.media} />
+      <Gallery diveId={dive.id} items={p.media} canEdit={p.canEdit} />
 
-      <section class="card">
+      {!p.canEdit && dive.eff_lat != null && (
+        <section class="card">
+          <div class="card-head">
+            <h2>Location</h2>
+            <span class="muted small" id="coordLabel"></span>
+          </div>
+          <div id="map"></div>
+          <JsonData id="map-data" data={p.map} />
+        </section>
+      )}
+
+      {p.canEdit && <section class="card">
         <div class="card-head">
           <h2>Location</h2>
           <span class="muted small" id="coordLabel"></span>
@@ -194,9 +241,9 @@ export function DivePage(p: DiveProps) {
           </form>
         )}
         <JsonData id="map-data" data={p.map} />
-      </section>
+      </section>}
 
-      {(hint || p.nameHint) && (
+      {p.canEdit && (hint || p.nameHint) && (
         <section class="card hints">
           <h2>Location suggestions</h2>
           {hint && (
@@ -247,7 +294,9 @@ export function DivePage(p: DiveProps) {
         </section>
       )}
 
-      <section class="card">
+      {!p.canEdit && <Details dive={dive} />}
+
+      {p.canEdit && <section class="card">
         <div class="card-head">
           <h2>Your details</h2>
           {p.prevEnrich && <button type="button" class="ghost" id="copyPrev" title={`Fill site, location, buddy, operator and gear from dive ${seq - 1}`}>Copy from previous dive</button>}
@@ -281,9 +330,9 @@ export function DivePage(p: DiveProps) {
           <div class="actions"><span id="saveStatus" class="save-status" aria-live="polite">Changes save automatically</span></div>
         </form>
         {p.prevEnrich && <JsonData id="prev-data" data={p.prevEnrich} />}
-      </section>
+      </section>}
 
-      <form method="post" action={`/dive/${dive.id}/hide`} class="hide-form">
+      {p.canEdit && <form method="post" action={`/dive/${dive.id}/hide`} class="hide-form">
         {dive.hidden ? (
           <>
             <input type="hidden" name="hidden" value="0" />
@@ -296,7 +345,7 @@ export function DivePage(p: DiveProps) {
             <span class="muted">Keeps the data but leaves it out of numbering and stats.</span>
           </>
         )}
-      </form>
+      </form>}
       <script src="/js/dive.js"></script>
       <script src="/js/media.js"></script>
     </Layout>
